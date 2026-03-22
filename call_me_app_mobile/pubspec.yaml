@@ -31,7 +31,7 @@ dependencies:
   connectivity_plus: ^6.1.4
 
   # Data / Serialization
-  freezed_annotation: ^2.4.1
+  freezed_annotation: ^3.1.0
   json_annotation: ^4.9.0
   dartz: ^0.10.1
 
@@ -58,12 +58,12 @@ dependencies:
   geolocator: ^13.0.2
 
   # Payments
-  flutter_stripe: ^11.4.0
+  flutter_stripe: ^12.4.0
 
   # Utilities
   intl: any
   url_launcher: ^6.3.1
-  share_plus: ^10.1.4
+  share_plus: ^12.0.1
   image_picker: ^1.1.2
   mobile_scanner: ^7.0.2
   local_auth: ^2.3.0
@@ -77,11 +77,11 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
   # Code Generation
-  build_runner: ^2.4.15
-  freezed: ^2.5.7
-  json_serializable: ^6.9.5
-  retrofit_generator: ^9.1.10
-  injectable_generator: ^2.7.0
+  build_runner: ^2.13.1
+  freezed: ^3.2.5
+  json_serializable: ^6.11.4
+  retrofit_generator: ^10.2.3
+  injectable_generator: ^2.12.1
 
   # Testing
   bloc_test: ^10.0.0
