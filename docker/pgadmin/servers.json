@@ -1,0 +1,24 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "CallMe Main",
+      "Group": "CallMe",
+      "Host": "postgres-main",
+      "Port": 5432,
+      "MaintenanceDB": "callme_main",
+      "Username": "callme",
+      "SSLMode": "prefer",
+      "PassFile": "/tmp/pgpassfile"
+    },
+    "2": {
+      "Name": "CallMe Auth",
+      "Group": "CallMe",
+      "Host": "postgres-auth",
+      "Port": 5432,
+      "MaintenanceDB": "callme_auth",
+      "Username": "callme_auth",
+      "SSLMode": "prefer",
+      "PassFile": "/tmp/pgpassfile"
+    }
+  }
+}

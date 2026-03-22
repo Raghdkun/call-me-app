@@ -1,0 +1,418 @@
+# docker-compose.prod.yml — Production Environment
+# Usage: docker compose -f docker-compose.prod.yml up -d --build
+# Env:   cp .env.prod.example .env && edit .env
+
+name: callme-prod
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend-env: &backend-env
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_KEY: ${APP_KEY}
+  APP_URL: https://api.${DOMAIN}
+  DB_CONNECTION: pgsql
+  DB_HOST: postgres-main
+  DB_PORT: "5432"
+  DB_DATABASE: callme_main
+  DB_USERNAME: ${DB_MAIN_USER}
+  DB_PASSWORD: ${DB_MAIN_PASSWORD}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD}
+  CACHE_DRIVER: redis
+  SESSION_DRIVER: redis
+  QUEUE_CONNECTION: redis
+  NATS_URL: nats://nats:4222
+  AUTH_SERVICE_URL: http://auth-service:8000
+  AUTH_PUBLIC_KEY_PATH: /keys/public.pem
+  REVERB_HOST: "0.0.0.0"
+  REVERB_PORT: "8085"
+  REVERB_APP_ID: ${REVERB_APP_ID}
+  REVERB_APP_KEY: ${REVERB_APP_KEY}
+  REVERB_APP_SECRET: ${REVERB_APP_SECRET}
+  MAIL_MAILER: smtp
+  MAIL_HOST: ${MAIL_HOST}
+  MAIL_PORT: ${MAIL_PORT}
+  MAIL_USERNAME: ${MAIL_USERNAME}
+  MAIL_PASSWORD: ${MAIL_PASSWORD}
+  MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS}
+  MAIL_FROM_NAME: ${MAIL_FROM_NAME:-CallMe}
+  STRIPE_KEY: ${STRIPE_PUBLIC_KEY}
+  STRIPE_SECRET: ${STRIPE_SECRET_KEY}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
+  INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+  LOG_CHANNEL: stderr
+  LOG_LEVEL: warning
+
+services:
+  # ─────────────────── DATABASES ───────────────────
+  postgres-main:
+    image: postgres:16-alpine
+    container_name: callme-prod-postgres-main
+    restart: always
+    environment:
+      POSTGRES_DB: callme_main
+      POSTGRES_USER: ${DB_MAIN_USER}
+      POSTGRES_PASSWORD: ${DB_MAIN_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    volumes:
+      - postgres-main-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_MAIN_USER} -d callme_main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+    networks:
+      - internal
+
+  postgres-auth:
+    image: postgres:16-alpine
+    container_name: callme-prod-postgres-auth
+    restart: always
+    environment:
+      POSTGRES_DB: callme_auth
+      POSTGRES_USER: ${DB_AUTH_USER}
+      POSTGRES_PASSWORD: ${DB_AUTH_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    volumes:
+      - postgres-auth-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_AUTH_USER} -d callme_auth"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+    networks:
+      - internal
+
+  redis:
+    image: redis:7-alpine
+    container_name: callme-prod-redis
+    restart: always
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD}
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --appendonly yes
+      --appendfsync everysec
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+    networks:
+      - internal
+
+  nats:
+    image: nats:2-alpine
+    container_name: callme-prod-nats
+    restart: always
+    command: ["--js", "--sd", "/data"]
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "nats-server", "--signal", "ldm"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging: *default-logging
+    networks:
+      - internal
+
+  # ─────────────────── AUTH SERVICE ───────────────────
+  auth-service:
+    build:
+      context: ./callme-auth
+      dockerfile: Dockerfile
+      target: production
+    container_name: callme-prod-auth
+    restart: always
+    environment:
+      APP_ENV: production
+      PORT: "8000"
+      DB_HOST: postgres-auth
+      DB_PORT: "5432"
+      DB_NAME: callme_auth
+      DB_USER: ${DB_AUTH_USER}
+      DB_PASSWORD: ${DB_AUTH_PASSWORD}
+      DB_SSLMODE: disable
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_DB: "4"
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/4
+      NATS_URL: nats://nats:4222
+      JWT_PRIVATE_KEY_PATH: /keys/private.pem
+      JWT_PUBLIC_KEY_PATH: /keys/public.pem
+      JWT_ACCESS_TOKEN_TTL: "15m"
+      JWT_REFRESH_TOKEN_TTL: "168h"
+      JWT_ISSUER: callme-auth
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      CORS_ORIGINS: "https://${DOMAIN},https://dashboard.${DOMAIN},https://pos.${DOMAIN}"
+      MAIL_HOST: ${MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT}
+      MAIL_FROM: ${MAIL_FROM_ADDRESS}
+    volumes:
+      - ./docker/keys:/keys:ro
+    depends_on:
+      postgres-auth:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    logging: *default-logging
+    networks:
+      - internal
+
+  # ─────────────────── BACKEND API ───────────────────
+  backend:
+    build:
+      context: ./callme-backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: callme-prod-backend
+    restart: always
+    environment:
+      <<: *backend-env
+    volumes:
+      - backend-storage:/var/www/html/storage/app/public
+      - ./docker/keys:/keys:ro
+    depends_on:
+      postgres-main:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    logging: *default-logging
+    networks:
+      - internal
+
+  reverb:
+    build:
+      context: ./callme-backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: callme-prod-reverb
+    restart: always
+    command: php artisan reverb:start --host=0.0.0.0 --port=8085
+    environment:
+      <<: *backend-env
+    volumes:
+      - ./docker/keys:/keys:ro
+    depends_on:
+      - backend
+    logging: *default-logging
+    networks:
+      - internal
+
+  queue-worker:
+    build:
+      context: ./callme-backend
+      dockerfile: Dockerfile
+      target: production
+    restart: always
+    command: php artisan queue:work redis --sleep=3 --tries=3 --max-time=3600 --max-jobs=1000
+    environment:
+      <<: *backend-env
+    volumes:
+      - backend-storage:/var/www/html/storage/app/public
+      - ./docker/keys:/keys:ro
+    deploy:
+      replicas: 2
+    depends_on:
+      - backend
+    logging: *default-logging
+    networks:
+      - internal
+
+  scheduler:
+    build:
+      context: ./callme-backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: callme-prod-scheduler
+    restart: always
+    command: >
+      sh -c "while true; do php artisan schedule:run --verbose --no-interaction; sleep 60; done"
+    environment:
+      <<: *backend-env
+    volumes:
+      - backend-storage:/var/www/html/storage/app/public
+      - ./docker/keys:/keys:ro
+    depends_on:
+      - backend
+    logging: *default-logging
+    networks:
+      - internal
+
+  # ─────────────────── FRONTENDS ───────────────────
+  frontend:
+    build:
+      context: ./callme-front
+      dockerfile: Dockerfile
+      target: production
+      args:
+        NEXT_PUBLIC_API_URL: https://api.${DOMAIN}/api
+        NEXT_PUBLIC_AUTH_URL: https://auth.${DOMAIN}
+        NEXT_PUBLIC_WS_HOST: ws.${DOMAIN}
+        NEXT_PUBLIC_WS_PORT: "443"
+    container_name: callme-prod-frontend
+    restart: always
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: https://api.${DOMAIN}/api
+      NEXT_PUBLIC_AUTH_URL: https://auth.${DOMAIN}
+      NEXT_PUBLIC_WS_HOST: ws.${DOMAIN}
+      NEXT_PUBLIC_WS_PORT: "443"
+    depends_on:
+      - backend
+    logging: *default-logging
+    networks:
+      - internal
+
+  dashboard:
+    build:
+      context: ./callme-dashboard
+      dockerfile: Dockerfile
+      target: production
+      args:
+        NEXT_PUBLIC_API_URL: https://api.${DOMAIN}/api
+        NEXT_PUBLIC_AUTH_URL: https://auth.${DOMAIN}
+        NEXT_PUBLIC_WS_HOST: ws.${DOMAIN}
+        NEXT_PUBLIC_WS_PORT: "443"
+    container_name: callme-prod-dashboard
+    restart: always
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: https://api.${DOMAIN}/api
+      NEXT_PUBLIC_AUTH_URL: https://auth.${DOMAIN}
+      NEXT_PUBLIC_WS_HOST: ws.${DOMAIN}
+      NEXT_PUBLIC_WS_PORT: "443"
+    depends_on:
+      - backend
+    logging: *default-logging
+    networks:
+      - internal
+
+  pos:
+    build:
+      context: ./callme-pos
+      dockerfile: Dockerfile
+      target: production
+      args:
+        NEXT_PUBLIC_API_URL: https://api.${DOMAIN}/api
+        NEXT_PUBLIC_AUTH_URL: https://auth.${DOMAIN}
+        NEXT_PUBLIC_WS_HOST: ws.${DOMAIN}
+        NEXT_PUBLIC_WS_PORT: "443"
+    container_name: callme-prod-pos
+    restart: always
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: https://api.${DOMAIN}/api
+      NEXT_PUBLIC_AUTH_URL: https://auth.${DOMAIN}
+      NEXT_PUBLIC_WS_HOST: ws.${DOMAIN}
+      NEXT_PUBLIC_WS_PORT: "443"
+    depends_on:
+      - backend
+    logging: *default-logging
+    networks:
+      - internal
+
+  # ─────────────────── REVERSE PROXY ───────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: callme-prod-nginx
+    restart: always
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ${SSL_CERT_DIR:-./docker/ssl}:/etc/nginx/ssl:ro
+      - backend-storage:/var/www/html/public/storage:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - frontend
+      - dashboard
+      - pos
+      - backend
+      - auth-service
+      - reverb
+      - pgadmin
+    logging: *default-logging
+    networks:
+      - internal
+      - external
+
+  # ─────────────────── TOOLS ───────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: callme-prod-pgadmin
+    restart: always
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+      PGADMIN_CONFIG_SERVER_MODE: "True"
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+      - ./docker/pgadmin/servers.json:/pgadmin4/servers.json:ro
+    depends_on:
+      - postgres-main
+      - postgres-auth
+    logging: *default-logging
+    networks:
+      - internal
+
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: callme-prod-portainer
+    restart: always
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - portainer-data:/data
+    ports:
+      - "9443:9443"
+    logging: *default-logging
+    networks:
+      - external
+
+# ─────────────────── VOLUMES ───────────────────
+volumes:
+  postgres-main-data:
+    driver: local
+  postgres-auth-data:
+    driver: local
+  redis-data:
+    driver: local
+  nats-data:
+    driver: local
+  backend-storage:
+    driver: local
+  pgadmin-data:
+    driver: local
+  portainer-data:
+    driver: local
+
+# ─────────────────── NETWORKS ───────────────────
+networks:
+  internal:
+    driver: bridge
+    internal: true
+  external:
+    driver: bridge

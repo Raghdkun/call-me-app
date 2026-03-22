@@ -1,0 +1,155 @@
+# ═══════════════════════════════════════════════════════
+# CallMe — Dependabot Configuration
+# ═══════════════════════════════════════════════════════
+
+version: 2
+
+registries: {}
+
+updates:
+  # ── GitHub Actions ──
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - github-actions
+    commit-message:
+      prefix: "ci"
+
+  # ── Go (Auth Service) ──
+  - package-ecosystem: gomod
+    directory: /callme-auth
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    groups:
+      go-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - go
+    commit-message:
+      prefix: "deps(auth)"
+
+  # ── Composer (Backend API) ──
+  - package-ecosystem: composer
+    directory: /callme-backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    groups:
+      php-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - php
+    commit-message:
+      prefix: "deps(backend)"
+
+  # ── npm / pnpm (Frontend) ──
+  - package-ecosystem: npm
+    directory: /callme-front
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    groups:
+      npm-front-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - npm
+      - frontend
+    commit-message:
+      prefix: "deps(front)"
+
+  # ── npm / pnpm (Dashboard) ──
+  - package-ecosystem: npm
+    directory: /callme-dashboard
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    groups:
+      npm-dashboard-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - npm
+      - dashboard
+    commit-message:
+      prefix: "deps(dashboard)"
+
+  # ── npm / pnpm (POS) ──
+  - package-ecosystem: npm
+    directory: /callme-pos
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    groups:
+      npm-pos-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - npm
+      - pos
+    commit-message:
+      prefix: "deps(pos)"
+
+  # ── pub (Flutter Mobile App) ──
+  - package-ecosystem: pub
+    directory: /call_me_app_mobile
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    groups:
+      flutter-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - flutter
+    commit-message:
+      prefix: "deps(mobile)"
+
+  # ── Docker ──
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+      day: wednesday
+      time: "06:00"
+      timezone: UTC
+    open-pull-requests-limit: 5
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]
+    labels:
+      - dependencies
+      - docker
+    commit-message:
+      prefix: "deps(docker)"

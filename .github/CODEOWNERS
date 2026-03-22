@@ -1,0 +1,33 @@
+# ═══════════════════════════════════════════════════════
+# CallMe — Code Owners
+# ═══════════════════════════════════════════════════════
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# ── Default ──
+* @callme-org/leads
+
+# ── Auth Service (Go) ──
+/callme-auth/ @callme-org/backend-team
+
+# ── Backend API (Laravel) ──
+/callme-backend/ @callme-org/backend-team
+
+# ── Frontend (Next.js) ──
+/callme-front/ @callme-org/frontend-team
+
+# ── Dashboard (Next.js) ──
+/callme-dashboard/ @callme-org/frontend-team
+
+# ── POS (Next.js) ──
+/callme-pos/ @callme-org/frontend-team
+
+# ── Mobile App (Flutter) ──
+/call_me_app_mobile/ @callme-org/mobile-team
+
+# ── Infrastructure ──
+/docker/ @callme-org/devops-team
+/docker-compose*.yml @callme-org/devops-team
+/.github/ @callme-org/devops-team
+
+# ── Documentation ──
+/docs/ @callme-org/all

@@ -1,0 +1,31 @@
+# Build output
+bin/
+tmp/
+
+# Environment
+.env
+.env.local
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Git
+.git/
+.gitignore
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose*.yml
+
+# Tests & docs
+*_test.go
+testdata/
+*.md
+LICENSE
+.air.toml

@@ -1,0 +1,333 @@
+plan_id: publish-monorepo-20260322
+objective: Upload entire project at /Volumes/Rag/Works/CallMe/Repos/call-me-app to one GitHub repository.
+created_at: "2026-03-22T00:00:00Z"
+created_by: gem-planner
+status: pending_approval
+research_confidence: medium
+
+tldr: |
+  Build a single root Git repository for the monorepo by backing up and removing nested Git metadata,
+  tightening ignore rules for large/generated artifacts, creating an initial root commit, and pushing to a
+  user-provided GitHub remote.
+
+open_questions:
+  - Preserve nested repository histories in the new root repository (yes/no)?
+  - What is the target GitHub repository URL and authentication method (HTTPS+PAT or SSH key)?
+
+pre_mortem:
+  overall_risk_level: medium
+  critical_failure_modes:
+    - scenario: Nested git metadata is removed without recoverable backup.
+      likelihood: medium
+      impact: critical
+      mitigation: Create timestamped backup archive containing all nested .git directories and verify checksums before deletion.
+    - scenario: Large dependency/build folders are committed, causing oversized first commit and slow push.
+      likelihood: medium
+      impact: high
+      mitigation: Expand and validate root .gitignore before staging; run pre-commit check with git status --ignored and git add -n.
+    - scenario: Push fails due to incorrect remote URL or authentication mismatch.
+      likelihood: medium
+      impact: medium
+      mitigation: Add explicit user gate for remote URL/auth method; run git ls-remote validation before first push.
+  assumptions:
+    - User has filesystem access to the full workspace and permission to create a GitHub repository.
+    - Nested repositories are currently independent and intended to be flattened into one root repository.
+    - Large generated folders (node_modules, build outputs, vendor, tmp) must remain untracked.
+
+implementation_specification:
+  code_structure: Keep existing monorepo layout unchanged; only repository metadata and ignore patterns are updated.
+  affected_areas:
+    - .gitignore
+    - callme-dashboard/.git (metadata backup then removal)
+    - callme-front/.git (metadata backup then removal)
+    - callme-pos/.git (metadata backup then removal)
+    - root-level .git directory (new)
+  component_details:
+    - component: Nested metadata backup package
+      responsibility: Capture recoverable backups of all nested .git directories before flattening.
+      interfaces:
+        - backup artifact path (timestamped tar/zip)
+        - backup manifest with source paths and checksum
+    - component: Root ignore policy
+      responsibility: Ensure large/generated/secrets artifacts remain excluded from tracking.
+      interfaces:
+        - updated root .gitignore ruleset
+    - component: Root repository bootstrap
+      responsibility: Initialize root git history and create initial commit for entire project.
+      interfaces:
+        - initial commit SHA
+    - component: Remote publish flow
+      responsibility: Configure origin and push initial branch to GitHub.
+      interfaces:
+        - origin remote URL
+        - pushed default branch reference
+  dependencies:
+    - component: Root repository bootstrap
+      relationship: Depends on completion of metadata backup/removal and ignore policy update.
+    - component: Remote publish flow
+      relationship: Depends on root repository bootstrap and user-provided GitHub URL/auth method.
+  integration_points:
+    - Existing workspace root at /Volumes/Rag/Works/CallMe/Repos/call-me-app
+    - GitHub remote repository supplied by user
+
+contracts:
+  - from_task: T01
+    to_task: T04
+    interface: Decision on preserving nested histories and accepted flatten strategy.
+    format: yes/no decision + optional archival strategy note
+  - from_task: T01
+    to_task: T06
+    interface: Approved GitHub repository URL and authentication method.
+    format: remote_url string + auth_method enum (https_pat|ssh)
+  - from_task: T02
+    to_task: T03
+    interface: Verified backup artifact and manifest.
+    format: backup_path string + checksum_manifest
+  - from_task: T03
+    to_task: T05
+    interface: Clean workspace with nested .git directories removed.
+    format: path checklist + verification command output
+  - from_task: T04
+    to_task: T05
+    interface: Updated .gitignore including missing large artifact rules.
+    format: file diff summary
+  - from_task: T05
+    to_task: T06
+    interface: Initial commit SHA and default branch name.
+    format: commit_sha string + branch string
+
+tasks:
+  - id: T01
+    title: User Decision Gate (History + Remote/Auth)
+    description: |
+      Collect explicit decisions before any destructive metadata changes:
+      1) whether nested repository histories must be preserved beyond backup,
+      2) target GitHub repository URL and preferred authentication method.
+    wave: 1
+    agent: gem-devops
+    priority: high
+    status: pending
+    dependencies: []
+    context_files:
+      - user_request: prompt context
+    estimated_effort: small
+    estimated_files: 1
+    estimated_lines: 20
+    focus_area: release_safety
+    verification:
+      - Decisions are captured in writing and acknowledged by user.
+      - Remote URL is syntactically valid and auth method is actionable on host machine.
+    acceptance_criteria:
+      - Preserve-history decision is explicitly recorded as yes/no.
+      - GitHub URL and auth method are provided and approved.
+    failure_modes:
+      - scenario: User decision remains ambiguous, causing rework or unsafe flattening.
+        likelihood: medium
+        impact: high
+        mitigation: Block downstream tasks until both decisions are explicit.
+    environment: development
+    requires_approval: true
+    security_sensitive: true
+
+  - id: T02
+    title: Backup Nested Git Metadata Safely
+    description: |
+      Create a timestamped backup artifact containing:
+      - callme-dashboard/.git
+      - callme-front/.git
+      - callme-pos/.git
+      Include manifest/checksum and verify artifact readability.
+    wave: 2
+    agent: gem-devops
+    priority: high
+    status: pending
+    dependencies:
+      - T01
+    context_files:
+      - callme-dashboard/.git: nested metadata
+      - callme-front/.git: nested metadata
+      - callme-pos/.git: nested metadata
+    estimated_effort: small
+    estimated_files: 3
+    estimated_lines: 40
+    focus_area: rollback_readiness
+    verification:
+      - Backup artifact exists with timestamp.
+      - Manifest includes all three nested .git paths.
+      - Checksum validation succeeds.
+    acceptance_criteria:
+      - All nested .git metadata is recoverable from one verified artifact.
+    failure_modes:
+      - scenario: One nested .git directory is omitted from backup.
+        likelihood: low
+        impact: high
+        mitigation: Compare manifest against discovered nested .git list before proceeding.
+    environment: development
+    requires_approval: false
+    security_sensitive: true
+
+  - id: T03
+    title: Flatten Repository by Removing Nested .git Directories
+    description: |
+      Remove nested .git directories from dashboard/front/pos after backup verification,
+      preserving project contents so folders become standard subdirectories in root repo.
+    wave: 3
+    agent: gem-implementer
+    priority: high
+    status: pending
+    dependencies:
+      - T02
+    context_files:
+      - callme-dashboard/.git: remove metadata only
+      - callme-front/.git: remove metadata only
+      - callme-pos/.git: remove metadata only
+    estimated_effort: small
+    estimated_files: 3
+    estimated_lines: 30
+    focus_area: repo_flattening
+    verification:
+      - find command returns no nested .git directories under target subprojects.
+      - Project files remain present in all three subprojects.
+    acceptance_criteria:
+      - Nested repositories are flattened without deleting source files.
+    failure_modes:
+      - scenario: Accidental deletion beyond .git metadata.
+        likelihood: low
+        impact: high
+        mitigation: Use path-explicit removal commands and verify file counts pre/post.
+    tech_stack:
+      - git
+      - shell
+    test_coverage: null
+
+  - id: T04
+    title: Update Root Ignore Policy for Large/Generated Artifacts
+    description: |
+      Update root .gitignore to ensure all heavy/generated folders are excluded,
+      including missing callme-api/vendor/ and any other known build/temp directories.
+    wave: 2
+    agent: gem-implementer
+    priority: medium
+    status: pending
+    dependencies:
+      - T01
+    context_files:
+      - .gitignore: root ignore rules
+      - callme-api/vendor/: php dependencies
+      - call_me_app_mobile/build/: mobile build artifacts
+    estimated_effort: small
+    estimated_files: 1
+    estimated_lines: 20
+    focus_area: artifact_exclusion
+    verification:
+      - .gitignore contains rule for callme-api/vendor/.
+      - Dry-run staging does not include ignored heavy folders.
+    acceptance_criteria:
+      - Initial commit excludes dependency/build artifacts and secret material.
+    failure_modes:
+      - scenario: Missing ignore rule causes oversized initial commit.
+        likelihood: medium
+        impact: medium
+        mitigation: Run git add -n . and inspect candidate file list before commit.
+    tech_stack:
+      - git
+    test_coverage: null
+
+  - id: T05
+    title: Initialize Root Repository and Create Initial Commit
+    description: |
+      Initialize git at workspace root, set branch, stage tracked files under updated ignore policy,
+      and create the initial monorepo commit.
+    wave: 4
+    agent: gem-devops
+    priority: high
+    status: pending
+    dependencies:
+      - T03
+      - T04
+    context_files:
+      - .gitignore: final ignore configuration
+    estimated_effort: small
+    estimated_files: 2
+    estimated_lines: 30
+    focus_area: bootstrap
+    verification:
+      - git rev-parse --is-inside-work-tree succeeds at root.
+      - git log -1 returns initial commit SHA.
+      - git status is clean after commit.
+    acceptance_criteria:
+      - Root repository exists with one clean initial commit.
+    failure_modes:
+      - scenario: Commit unintentionally includes ignored or sensitive artifacts.
+        likelihood: medium
+        impact: high
+        mitigation: Review staged file list before commit and abort if anomalies found.
+    environment: development
+    requires_approval: false
+    security_sensitive: true
+
+  - id: T06
+    title: Configure GitHub Remote and Push Initial Branch
+    description: |
+      Add origin remote using approved URL/auth method, validate connectivity,
+      and push initial branch with upstream tracking.
+    wave: 5
+    agent: gem-devops
+    priority: high
+    status: pending
+    dependencies:
+      - T01
+      - T05
+    context_files:
+      - git remote config: root repository
+    estimated_effort: small
+    estimated_files: 1
+    estimated_lines: 20
+    focus_area: publish
+    verification:
+      - git remote -v shows expected origin URL.
+      - git ls-remote origin succeeds.
+      - git push -u origin <branch> succeeds.
+    acceptance_criteria:
+      - Monorepo is published to the target GitHub repository.
+    failure_modes:
+      - scenario: Authentication mismatch blocks push.
+        likelihood: medium
+        impact: medium
+        mitigation: Preselect HTTPS+PAT or SSH and run connectivity test before push.
+    environment: development
+    requires_approval: true
+    security_sensitive: true
+
+  - id: T07
+    title: End-to-End Verification and Recovery Readiness Check
+    description: |
+      Verify repository health after push: branch/remote alignment, ignored artifacts excluded,
+      and backup artifact location documented for rollback.
+    wave: 6
+    agent: gem-reviewer
+    priority: medium
+    status: pending
+    dependencies:
+      - T06
+    context_files:
+      - .gitignore: ignored artifacts
+      - backup manifest: recovery reference
+    estimated_effort: small
+    estimated_files: 2
+    estimated_lines: 25
+    focus_area: validation
+    verification:
+      - GitHub remote contains expected commit/branch.
+      - Nested .git directories remain absent.
+      - Backup artifact path is documented and restorable.
+    acceptance_criteria:
+      - Publication is confirmed and rollback path is intact.
+    failure_modes:
+      - scenario: Hidden nested metadata remains in workspace.
+        likelihood: low
+        impact: medium
+        mitigation: Re-run nested .git discovery and fail verification on any match.
+    requires_review: true
+    review_depth: standard
+    security_sensitive: true

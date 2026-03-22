@@ -1,0 +1,41 @@
+# Dependencies
+vendor/
+
+# Environment
+.env
+.env.local
+.env.testing
+
+# Build / cache
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+bootstrap/cache/*.php
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose*.yml
+
+# Tests & docs
+tests/
+phpunit.xml
+*.md
+LICENSE
+
+# Node (Vite)
+node_modules/
+public/build/

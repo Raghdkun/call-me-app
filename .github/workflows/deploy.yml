@@ -1,0 +1,257 @@
+# ═══════════════════════════════════════════════════════
+# CallMe — Deploy to Production
+# ═══════════════════════════════════════════════════════
+# Builds Docker images, pushes to GHCR, deploys via SSH.
+# Triggered on push to main or manual dispatch.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_build:
+        description: "Skip build and deploy existing latest images"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/callme
+
+# ─────────────────── JOBS ───────────────────
+
+jobs:
+  # ── Build & Push Docker Images ────────────────────────
+  build:
+    name: Build & Push Images
+    if: ${{ !inputs.skip_build }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - service: auth-service
+            context: callme-auth
+            dockerfile: callme-auth/Dockerfile
+            target: production
+          - service: backend
+            context: callme-backend
+            dockerfile: callme-backend/Dockerfile
+            target: production
+          - service: frontend
+            context: callme-front
+            dockerfile: callme-front/Dockerfile
+            target: production
+          - service: dashboard
+            context: callme-dashboard
+            dockerfile: callme-dashboard/Dockerfile
+            target: production
+          - service: pos
+            context: callme-pos
+            dockerfile: callme-pos/Dockerfile
+            target: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}
+          tags: |
+            type=sha,prefix=
+            type=raw,value=latest
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # ── Deploy to VPS ─────────────────────────────────────
+  deploy:
+    name: Deploy to Production
+    needs: build
+    if: always() && (needs.build.result == 'success' || inputs.skip_build)
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SHA_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script_stop: false
+          command_timeout: 10m
+          script: |
+            set -euo pipefail
+
+            APP_DIR="/opt/callme"
+            COMPOSE_FILE="$APP_DIR/docker-compose.prod.yml"
+            REGISTRY="ghcr.io/${{ github.repository_owner }}/callme"
+            SHA="${{ github.sha }}"
+            SHORT_SHA="${SHA:0:7}"
+            SERVICES="auth-service backend frontend dashboard pos"
+
+            echo "═══════════════════════════════════════════"
+            echo " CallMe — Production Deploy (${SHORT_SHA})"
+            echo "═══════════════════════════════════════════"
+
+            cd "$APP_DIR"
+
+            # ── Authenticate with GHCR ──
+            echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+            # ── Save current image digests for rollback ──
+            echo "Saving current image digests for rollback..."
+            declare -A PREV_IMAGES
+            for svc in $SERVICES; do
+              PREV_IMAGES[$svc]=$(docker inspect --format='{{index .Image}}' "callme-prod-${svc}" 2>/dev/null || echo "none")
+              echo "  ${svc}: ${PREV_IMAGES[$svc]}"
+            done
+
+            # ── Pull new images ──
+            echo ""
+            echo "Pulling new images..."
+            for svc in $SERVICES; do
+              echo "  Pulling ${REGISTRY}-${svc}:latest ..."
+              docker pull "${REGISTRY}-${svc}:latest"
+            done
+
+            # ── Run database migrations ──
+            echo ""
+            echo "Running migrations..."
+            docker compose -f "$COMPOSE_FILE" run --rm --no-deps backend \
+              php artisan migrate --force --no-interaction 2>&1 || {
+                echo "::error::Migration failed!"
+                exit 1
+              }
+
+            # ── Restart services (zero-ish downtime) ──
+            echo ""
+            echo "Restarting services..."
+            docker compose -f "$COMPOSE_FILE" up -d --remove-orphans --force-recreate \
+              auth-service backend reverb queue-worker scheduler \
+              frontend dashboard pos nginx
+
+            # ── Wait for services to stabilize ──
+            echo ""
+            echo "Waiting 30s for services to stabilize..."
+            sleep 30
+
+            # ── Health checks ──
+            echo ""
+            echo "Running health checks..."
+            HEALTH_OK=true
+
+            check_health() {
+              local name=$1
+              local url=$2
+              local max_attempts=${3:-5}
+              local attempt=1
+
+              while [ $attempt -le $max_attempts ]; do
+                if curl -sf --max-time 10 "$url" > /dev/null 2>&1; then
+                  echo "  ✓ ${name} is healthy"
+                  return 0
+                fi
+                echo "  ⏳ ${name} attempt ${attempt}/${max_attempts}..."
+                sleep 5
+                attempt=$((attempt + 1))
+              done
+
+              echo "  ✗ ${name} FAILED health check"
+              return 1
+            }
+
+            check_health "Auth Service" "http://localhost:8000/health" 5 || HEALTH_OK=false
+            check_health "Backend API"  "http://localhost:8080/health" 5 || HEALTH_OK=false
+            check_health "Frontend"     "http://localhost:3000"        3 || HEALTH_OK=false
+            check_health "Dashboard"    "http://localhost:3001"        3 || HEALTH_OK=false
+            check_health "POS"          "http://localhost:3002"        3 || HEALTH_OK=false
+
+            # ── Rollback if health checks fail ──
+            if [ "$HEALTH_OK" = false ]; then
+              echo ""
+              echo "══════════════════════════════════════════════"
+              echo " HEALTH CHECK FAILED — INITIATING ROLLBACK"
+              echo "══════════════════════════════════════════════"
+
+              for svc in $SERVICES; do
+                prev="${PREV_IMAGES[$svc]}"
+                if [ "$prev" != "none" ]; then
+                  echo "  Rolling back ${svc}..."
+                  docker tag "$prev" "${REGISTRY}-${svc}:latest" 2>/dev/null || true
+                fi
+              done
+
+              docker compose -f "$COMPOSE_FILE" up -d --force-recreate \
+                auth-service backend reverb queue-worker scheduler \
+                frontend dashboard pos nginx
+
+              echo ""
+              echo "Rollback complete. Previous images restored."
+              echo "::error::Deployment failed — rolled back to previous version."
+              exit 1
+            fi
+
+            # ── Cleanup ──
+            echo ""
+            echo "Pruning old images..."
+            docker image prune -f --filter "until=72h"
+
+            echo ""
+            echo "═══════════════════════════════════════════"
+            echo " Deploy successful! (${SHORT_SHA})"
+            echo "═══════════════════════════════════════════"
+
+      - name: Deployment notification
+        if: always()
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          if [ "${{ job.status }}" = "success" ]; then
+            echo "✅ CallMe deployed successfully (${SHORT_SHA})"
+            echo "   Commit: ${{ github.event.head_commit.message || 'manual dispatch' }}"
+            echo "   Actor:  ${{ github.actor }}"
+            # Uncomment to add Slack/Telegram notification:
+            # curl -X POST "${{ secrets.SLACK_WEBHOOK }}" \
+            #   -H 'Content-Type: application/json' \
+            #   -d "{\"text\":\"✅ CallMe deployed (${SHORT_SHA}) by ${{ github.actor }}\"}"
+          else
+            echo "❌ CallMe deployment FAILED (${SHORT_SHA})"
+            echo "   Check logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            # curl -X POST "${{ secrets.SLACK_WEBHOOK }}" \
+            #   -H 'Content-Type: application/json' \
+            #   -d "{\"text\":\"❌ CallMe deploy FAILED (${SHORT_SHA}) — check logs\"}"
+          fi

@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: var(--callme-primary, #3B82F6);
+  --color-secondary: var(--callme-secondary, #10B981);
+  --color-accent: var(--callme-accent, #F59E0B);
+  --color-background: var(--callme-background, #FFFFFF);
+  --color-surface: var(--callme-surface, #F9FAFB);
+  --color-foreground: var(--callme-text, #1F2937);
+  --color-muted: var(--callme-text-secondary, #6B7280);
+  --color-border: var(--callme-border, #E5E7EB);
+  --color-error: var(--callme-error, #EF4444);
+  --color-success: var(--callme-success, #10B981);
+  --color-warning: var(--callme-warning, #F59E0B);
+  --font-sans: var(--callme-font, 'Inter'), sans-serif;
+  --radius-default: var(--callme-radius, 8px);
+}
+
+body {
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+}
+
+/* Smooth transitions for theme changes */
+* {
+  transition-property: background-color, border-color, color;
+  transition-duration: 200ms;
+  transition-timing-function: ease-in-out;
+}
+
+/* Focus ring utility */
+.focus-ring {
+  @apply outline-none ring-2 ring-primary/50 ring-offset-2;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--color-surface);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-muted);
+}

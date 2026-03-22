@@ -1,0 +1,427 @@
+# ═══════════════════════════════════════════════════════
+# CallMe — Continuous Integration
+# ═══════════════════════════════════════════════════════
+# Runs on pull requests to main/develop.
+# Each job uses path filters so only affected services are tested.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# ─────────────────── JOBS ───────────────────
+
+jobs:
+  # ── Detect changed paths ──────────────────────────────
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      auth: ${{ steps.filter.outputs.auth }}
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      dashboard: ${{ steps.filter.outputs.dashboard }}
+      pos: ${{ steps.filter.outputs.pos }}
+      mobile: ${{ steps.filter.outputs.mobile }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            auth:
+              - 'callme-auth/**'
+            backend:
+              - 'callme-backend/**'
+            frontend:
+              - 'callme-front/**'
+            dashboard:
+              - 'callme-dashboard/**'
+            pos:
+              - 'callme-pos/**'
+            mobile:
+              - 'call_me_app_mobile/**'
+
+  # ── Auth Service (Go) ────────────────────────────────
+  auth-tests:
+    name: Auth — Go Tests
+    needs: changes
+    if: needs.changes.outputs.auth == 'true'
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: callme_auth_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d callme_auth_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: callme-auth/go.sum
+
+      - name: Download dependencies
+        working-directory: callme-auth
+        run: go mod download
+
+      - name: Run vet
+        working-directory: callme-auth
+        run: go vet ./...
+
+      - name: Run tests
+        working-directory: callme-auth
+        env:
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_NAME: callme_auth_test
+          DB_USER: test
+          DB_PASSWORD: test
+          DB_SSLMODE: disable
+          REDIS_HOST: localhost
+          REDIS_PORT: "6379"
+        run: go test -v -race -coverprofile=coverage.out ./...
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auth-coverage
+          path: callme-auth/coverage.out
+          retention-days: 7
+
+  # ── Backend API (Laravel / PHP) ──────────────────────
+  backend-tests:
+    name: Backend — Laravel Tests
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: callme_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d callme_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_pgsql, redis, zip, intl, pcntl, bcmath, gd
+          coverage: xdebug
+
+      - name: Get Composer cache dir
+        id: composer-cache
+        working-directory: callme-backend
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ hashFiles('callme-backend/composer.lock') }}
+          restore-keys: composer-
+
+      - name: Install dependencies
+        working-directory: callme-backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare environment
+        working-directory: callme-backend
+        run: |
+          cp .env.example .env || cp .env.testing .env || true
+          php artisan key:generate --force
+        env:
+          APP_ENV: testing
+
+      - name: Run tests
+        working-directory: callme-backend
+        env:
+          APP_ENV: testing
+          APP_KEY: base64:dGVzdGluZ2tleWZvcmNpY2RwaXBlbGluZTE2Ynl0ZXM=
+          DB_CONNECTION: pgsql
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_DATABASE: callme_test
+          DB_USERNAME: test
+          DB_PASSWORD: test
+          REDIS_HOST: localhost
+          REDIS_PORT: "6379"
+          CACHE_DRIVER: array
+          SESSION_DRIVER: array
+          QUEUE_CONNECTION: sync
+        run: php artisan test --parallel --coverage-clover=coverage.xml
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: callme-backend/coverage.xml
+          retention-days: 7
+
+  # ── Frontend (Next.js) ───────────────────────────────
+  frontend-lint-build:
+    name: Frontend — Lint & Build
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.store }}
+          key: pnpm-front-${{ hashFiles('callme-front/pnpm-lock.yaml') }}
+          restore-keys: pnpm-front-
+
+      - name: Install dependencies
+        working-directory: callme-front
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        working-directory: callme-front
+        run: pnpm lint
+
+      - name: Build
+        working-directory: callme-front
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm build
+
+  # ── Dashboard (Next.js) ─────────────────────────────
+  dashboard-lint-build:
+    name: Dashboard — Lint & Build
+    needs: changes
+    if: needs.changes.outputs.dashboard == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.store }}
+          key: pnpm-dashboard-${{ hashFiles('callme-dashboard/pnpm-lock.yaml') }}
+          restore-keys: pnpm-dashboard-
+
+      - name: Install dependencies
+        working-directory: callme-dashboard
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        working-directory: callme-dashboard
+        run: pnpm lint
+
+      - name: Build
+        working-directory: callme-dashboard
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm build
+
+  # ── POS (Next.js) ──────────────────────────────────
+  pos-lint-build:
+    name: POS — Lint & Build
+    needs: changes
+    if: needs.changes.outputs.pos == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.store }}
+          key: pnpm-pos-${{ hashFiles('callme-pos/pnpm-lock.yaml') }}
+          restore-keys: pnpm-pos-
+
+      - name: Install dependencies
+        working-directory: callme-pos
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        working-directory: callme-pos
+        run: pnpm lint
+
+      - name: Build
+        working-directory: callme-pos
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm build
+
+  # ── Mobile (Flutter) ───────────────────────────────
+  flutter-test:
+    name: Mobile — Flutter Tests
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        working-directory: call_me_app_mobile
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: call_me_app_mobile
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        working-directory: call_me_app_mobile
+        run: flutter test --coverage
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-coverage
+          path: call_me_app_mobile/coverage/lcov.info
+          retention-days: 7
+
+  # ── CI Gate (branch protection status check) ────────
+  ci-passed:
+    name: CI Passed
+    if: always()
+    needs:
+      - auth-tests
+      - backend-tests
+      - frontend-lint-build
+      - dashboard-lint-build
+      - pos-lint-build
+      - flutter-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results
+        run: |
+          echo "Auth:      ${{ needs.auth-tests.result }}"
+          echo "Backend:   ${{ needs.backend-tests.result }}"
+          echo "Frontend:  ${{ needs.frontend-lint-build.result }}"
+          echo "Dashboard: ${{ needs.dashboard-lint-build.result }}"
+          echo "POS:       ${{ needs.pos-lint-build.result }}"
+          echo "Mobile:    ${{ needs.flutter-test.result }}"
+
+          results=("${{ needs.auth-tests.result }}" \
+                   "${{ needs.backend-tests.result }}" \
+                   "${{ needs.frontend-lint-build.result }}" \
+                   "${{ needs.dashboard-lint-build.result }}" \
+                   "${{ needs.pos-lint-build.result }}" \
+                   "${{ needs.flutter-test.result }}")
+
+          for r in "${results[@]}"; do
+            if [[ "$r" == "failure" || "$r" == "cancelled" ]]; then
+              echo "::error::One or more CI jobs failed or were cancelled."
+              exit 1
+            fi
+          done
+
+          echo "All CI checks passed (or were skipped)."
