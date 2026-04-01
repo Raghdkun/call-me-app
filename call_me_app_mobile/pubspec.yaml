@@ -13,10 +13,10 @@ dependencies:
     sdk: flutter
 
   # UI
-  cupertino_icons: ^1.0.8
+  cupertino_icons: ^1.0.9
   cached_network_image: ^3.4.1
   shimmer: ^3.0.0
-  flutter_svg: ^2.0.17
+  flutter_svg: ^2.2.4
   lottie: ^3.3.1
 
   # State Management
@@ -31,8 +31,8 @@ dependencies:
   connectivity_plus: ^6.1.4
 
   # Data / Serialization
-  freezed_annotation: ^2.4.1
-  json_annotation: ^4.9.0
+  freezed_annotation: ^3.1.0
+  json_annotation: ^4.11.0
   dartz: ^0.10.1
 
   # Routing
@@ -58,7 +58,7 @@ dependencies:
   geolocator: ^13.0.2
 
   # Payments
-  flutter_stripe: ^11.4.0
+  flutter_stripe: ^12.4.0
 
   # Utilities
   intl: any
@@ -77,11 +77,11 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
   # Code Generation
-  build_runner: ^2.4.15
-  freezed: ^2.5.7
-  json_serializable: ^6.9.5
-  retrofit_generator: ^9.1.10
-  injectable_generator: ^2.7.0
+  build_runner: ^2.13.1
+  freezed: ^3.2.5
+  json_serializable: ^6.11.4
+  retrofit_generator: ^10.2.3
+  injectable_generator: ^2.12.1
 
   # Testing
   bloc_test: ^10.0.0
